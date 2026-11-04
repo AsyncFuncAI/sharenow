@@ -5,6 +5,18 @@ changed?" should read this file, not the commit history. It ships inside the
 skill package and is always served at `https://sharenow.today/skill/CHANGELOG.md`;
 compare with `scripts/version.sh` to see where your installed copy sits.
 
+## 1.37.1
+
+- A free account now keeps 10 permanent Sites (was 3). The claim framing and
+  `publish.sh`'s claim hint say 10.
+
+## 1.37.0
+
+- Fullstack apps can say which Worker runtime they were written for, with a
+  `compatibility:` block (a date, and `nodejs_compat` or
+  `global_fetch_strictly_public`), and a Durable Object can use SQLite storage
+  with `sqlite: true` in its binding's `config`.
+
 ## 1.36.0
 
 - WebAssembly builds run as published: `.wasm` is served as `application/wasm`,

@@ -534,6 +534,6 @@ else
   if [[ -n "$RESPONSE_CLAIM_TOKEN" ]]; then
     echo "claim token saved to $STATE_FILE" >&2
   fi
-  echo "Keep it live permanently: open the claim URL in a browser and add an email (free account, 3 permanent Sites, no card needed)." >&2
+  echo "Keep it live permanently: open the claim URL in a browser and add an email (free account, 10 permanent Sites, no card needed)." >&2
   echo "Agent alternative: run ./scripts/account.sh login --client ${CLIENT:-agent}, then publish again." >&2
 fi

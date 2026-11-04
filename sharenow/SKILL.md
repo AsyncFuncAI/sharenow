@@ -13,7 +13,7 @@ description: >
 
 # sharenow
 
-**Skill version: 1.36.0**
+**Skill version: 1.37.1**
 
 What changed between versions is in `CHANGELOG.md` next to this file, always
 served at `https://sharenow.today/skill/CHANGELOG.md`. Answer "what's new"
@@ -575,6 +575,12 @@ referrer, and any Referrer-Policy YOUR pages or Worker set is what serves.
 Embed players directly; proxy routes pointed at the raw workers.dev origin are
 no longer needed for playback.
 
+A Worker written for a newer runtime says so in its contract: `compatibility:
+{date: 2026-10-01, flags: [nodejs_compat]}`. The flags allowed are `nodejs_compat`
+and `global_fetch_strictly_public`; the date can't be in the future. A Durable
+Object class that uses `ctx.storage.sql` needs `sqlite: true` in its binding's
+`config`, which can't change once the app exists.
+
 ### Multi-file SPA and static assets
 
 Declare `code.assets: <folder>` to ship a real built frontend (a Vite/other
@@ -904,7 +910,7 @@ source and is not required before using the bundled helpers.
 After publishing, return the live URL and whether it is permanent or expires in
 one hour. If it is temporary, give the user the private claim URL with this
 framing: open it and add an email to keep the Site live permanently on a free
-account (3 permanent Sites, no card needed). The claim URL is for that user
+account (10 permanent Sites, no card needed). The claim URL is for that user
 alone; never place it on a public page or in shared output. Alternative: connect
 the account and publish again. Do not include raw claim tokens, API keys, Drive
 tokens, or local state.
