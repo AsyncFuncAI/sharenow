@@ -574,11 +574,10 @@ header when you need your public hostname; and responses without a
 immediately - set your own `Cache-Control` if you want caching.
 
 Third-party embeds that require a referrer (the YouTube "Error 153" /
-"Video unavailable" class, and X video players) work on the branded host: no
-platform Referrer-Policy is forced anymore, so browsers send their default
-referrer, and any Referrer-Policy YOUR pages or Worker set is what serves.
-Embed players directly; proxy routes pointed at the raw workers.dev origin are
-no longer needed for playback.
+"Video unavailable" class, and X video players) work on the branded host: the
+platform sets no Referrer-Policy, so browsers send their default referrer, and
+the Referrer-Policy your pages or Worker set is the one that applies. Embed
+players directly; they need no proxy route.
 
 A Worker written for a newer runtime says so in its contract: `compatibility:
 {date: 2026-10-01, flags: [nodejs_compat]}`. The flags allowed are `nodejs_compat`
