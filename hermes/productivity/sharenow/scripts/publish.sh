@@ -67,8 +67,8 @@ command -v curl >/dev/null 2>&1 || die "requires curl. Install it with 'brew ins
 # Shared HTTP response handling (needs JQ_BIN + die, both defined above). publish.sh
 # does not use the temp-file api() pattern the other scripts share (its create/
 # upload/finalize steps read the response inline, each differently), so it does not
-# call http_handle_response today; the source keeps lib/http.sh present in every
-# script's SCRIPT_DIR and available if publish's flow is later unified.
+# call http_handle_response today. It does call http_print_upgrade before each
+# die, so a plan or limit refusal prints its "Upgrade: <url>" line here too.
 . "$SCRIPT_DIR/lib/http.sh"
 # The source stamp and the stale refusal (git source of truth, R11/R12).
 . "$SCRIPT_DIR/lib/source.sh"
@@ -153,6 +153,7 @@ if [[ -n "$FROM_DRIVE" ]]; then
     -d "$BODY")
   if echo "$RESPONSE" | "$JQ_BIN" -e '.error' >/dev/null 2>&1; then
     err=$(echo "$RESPONSE" | "$JQ_BIN" -r '.error')
+    printf '%s' "$RESPONSE" | http_print_upgrade
     die "$err"
   fi
   SITE_URL=$(echo "$RESPONSE" | "$JQ_BIN" -r '.siteUrl')
@@ -370,9 +371,46 @@ RESPONSE=$(curl_publish -sS -X "$METHOD" "$URL" \
 # Check for errors. The stale refusal is checked FIRST and separately: it is the
 # one failure with its own exit code, and nothing has been uploaded yet.
 refuse_if_stale "$RESPONSE"
+
+# The state file is a wallet for claim tokens, not the truth about a Site. Two
+# answers say it is behind sharenow: the slug it knows was renamed (the 404
+# names the new one), or the Site was claimed into an account (its claim token
+# no longer opens it). Ask sharenow, and follow or forget accordingly.
+state_entry_has() {
+  [[ -f "$STATE_FILE" ]] && "$JQ_BIN" -e --arg s "$1" --arg f "$2" \
+    '.publishes[$s] | type == "object" and (if $f == "" then true else (.[$f] | type == "string") end)' \
+    "$STATE_FILE" >/dev/null 2>&1
+}
+FOLLOWED_FROM=""
+if [[ -n "$SLUG" ]]; then
+  RENAMED_TO=$(echo "$RESPONSE" | "$JQ_BIN" -r 'select(.code? == "not_found") | .details.renamedTo? // empty
+    | select(type == "string" and test("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"))' 2>/dev/null || true)
+  if [[ -n "$RENAMED_TO" && "$RENAMED_TO" != "$SLUG" ]]; then
+    state_entry_has "$SLUG" "" || die "$SLUG was renamed to $RENAMED_TO. Publish again with --slug $RENAMED_TO"
+    echo "$SLUG was renamed to $RENAMED_TO; publishing there" >&2
+    FOLLOWED_FROM="$SLUG"
+    SLUG="$RENAMED_TO"
+    URL="$BASE_URL/api/v1/publish/$SLUG"
+    RESPONSE=$(curl_publish -sS -X "$METHOD" "$URL" \
+      "${CLIENT_ARGS[@]+"${CLIENT_ARGS[@]}"}" \
+      -H "content-type: application/json" \
+      -d "$BODY")
+    refuse_if_stale "$RESPONSE"
+  elif echo "$RESPONSE" | "$JQ_BIN" -e '.code? == "forbidden"' >/dev/null 2>&1 && state_entry_has "$SLUG" claimToken; then
+    KEPT=$(curl_publish -sS "$BASE_URL/api/v1/publish/$SLUG" 2>/dev/null | "$JQ_BIN" -r '.persistence? // empty' 2>/dev/null || true)
+    if [[ "$KEPT" == "permanent" || "$KEPT" == "expires_at" ]]; then
+      STATE=$("$JQ_BIN" --arg s "$SLUG" --arg p "$KEPT" \
+        '.publishes[$s] |= (del(.claimToken, .claimUrl, .expiresAt) | .persistence = $p)' "$STATE_FILE")
+      echo "$STATE" > "$STATE_FILE"
+      die "$SLUG was claimed into an account, so it no longer expires and its claim link is used up. To publish to it, sign in to that account (./scripts/account.sh login --client ${CLIENT:-agent}), then publish again."
+    fi
+  fi
+fi
+
 if echo "$RESPONSE" | "$JQ_BIN" -e '.error' >/dev/null 2>&1; then
   err=$(echo "$RESPONSE" | "$JQ_BIN" -r '.error')
   details=$(echo "$RESPONSE" | "$JQ_BIN" -r '.details // empty')
+  printf '%s' "$RESPONSE" | http_print_upgrade
   die "$err${details:+ ($details)}"
 fi
 
@@ -462,6 +500,7 @@ FIN_RESPONSE=$(curl_publish -sS -X POST "$FINALIZE_URL" \
 refuse_if_stale "$FIN_RESPONSE"
 if echo "$FIN_RESPONSE" | "$JQ_BIN" -e '.error' >/dev/null 2>&1; then
   err=$(echo "$FIN_RESPONSE" | "$JQ_BIN" -r '.error')
+  printf '%s' "$FIN_RESPONSE" | http_print_upgrade
   die "finalize failed: $err"
 fi
 
@@ -483,18 +522,43 @@ RESPONSE_EXPIRES=$(echo "$RESPONSE" | "$JQ_BIN" -r '.expiresAt // empty')
 [[ -n "$RESPONSE_CLAIM_URL" ]] && entry=$(echo "$entry" | "$JQ_BIN" --arg v "$RESPONSE_CLAIM_URL" '.claimUrl = $v')
 [[ -n "$RESPONSE_EXPIRES" ]] && entry=$(echo "$entry" | "$JQ_BIN" --arg v "$RESPONSE_EXPIRES" '.expiresAt = $v')
 
-STATE=$(echo "$STATE" | "$JQ_BIN" --arg slug "$OUT_SLUG" --argjson e "$entry" '.publishes[$slug] = $e')
+# Whether the Site still goes away on its own is finalize's answer, not a guess
+# from how this run signed in. While it is temporary, an update keeps the claim
+# token, link and expiry this file already holds (the update answer does not
+# repeat them, and they are the only way to keep the Site). Once it is in an
+# account they are dropped.
+SERVER_PERSISTENCE=$(echo "$FIN_RESPONSE" | "$JQ_BIN" -r '.persistence? // empty' 2>/dev/null || true)
+KEEP_CLAIM="false"
+if [[ "$SERVER_PERSISTENCE" == "temporary" || ( -z "$SERVER_PERSISTENCE" && "$AUTH_MODE" == "anonymous" ) ]]; then
+  KEEP_CLAIM="true"
+fi
+PRIOR_SLUG="${FOLLOWED_FROM:-$OUT_SLUG}"
+STATE=$(echo "$STATE" | "$JQ_BIN" --arg slug "$OUT_SLUG" --arg prior "$PRIOR_SLUG" --arg from "$FOLLOWED_FROM" \
+  --argjson e "$entry" --argjson keep "$KEEP_CLAIM" '
+  ((.publishes[$prior] // {}) | if type == "object" then . else {} end) as $old
+  | (if $keep then ($old | with_entries(select(.key == "claimToken" or .key == "claimUrl" or .key == "expiresAt"))) else {} end) as $claim
+  | (if $from != "" then del(.publishes[$from]) else . end)
+  | .publishes[$slug] = ($claim + $e)')
 echo "$STATE" | "$JQ_BIN" '.' > "$STATE_FILE"
+[[ -n "$RESPONSE_CLAIM_URL" ]] || RESPONSE_CLAIM_URL=$(echo "$STATE" | "$JQ_BIN" -r --arg s "$OUT_SLUG" '.publishes[$s].claimUrl // empty')
+[[ -n "$RESPONSE_EXPIRES" ]] || RESPONSE_EXPIRES=$(echo "$STATE" | "$JQ_BIN" -r --arg s "$OUT_SLUG" '.publishes[$s].expiresAt // empty')
 
 # Output
 echo "$SITE_URL"
 
 PERSISTENCE="permanent"
-if [[ "$AUTH_MODE" == "anonymous" ]]; then
-  PERSISTENCE="expires_1h"
-elif [[ -n "$RESPONSE_EXPIRES" ]]; then
-  PERSISTENCE="expires_at"
-fi
+case "$SERVER_PERSISTENCE" in
+  temporary) PERSISTENCE="expires_1h" ;;
+  expires_at) PERSISTENCE="expires_at" ;;
+  permanent) ;;
+  *)
+    if [[ "$AUTH_MODE" == "anonymous" ]]; then
+      PERSISTENCE="expires_1h"
+    elif [[ -n "$RESPONSE_EXPIRES" ]]; then
+      PERSISTENCE="expires_at"
+    fi
+    ;;
+esac
 
 SAFE_CLAIM_URL=""
 if [[ -n "$RESPONSE_CLAIM_URL" && "$RESPONSE_CLAIM_URL" == https://* ]]; then
@@ -524,10 +588,14 @@ echo "publish_result.persistence=$PERSISTENCE" >&2
 echo "publish_result.expires_at=$RESPONSE_EXPIRES" >&2
 echo "publish_result.claim_url=$SAFE_CLAIM_URL" >&2
 
-if [[ "$AUTH_MODE" == "authenticated" ]]; then
+if [[ "$PERSISTENCE" != "expires_1h" ]]; then
   echo "authenticated publish (permanent, saved to your account)" >&2
 else
-  echo "anonymous publish (expires in 1 hour)" >&2
+  if [[ "$AUTH_MODE" == "authenticated" ]]; then
+    echo "temporary Site (not in your account yet; it goes offline 1 hour after it was first published)" >&2
+  else
+    echo "anonymous publish (expires in 1 hour)" >&2
+  fi
   if [[ -n "$SAFE_CLAIM_URL" ]]; then
     echo "claim URL: $SAFE_CLAIM_URL" >&2
   fi

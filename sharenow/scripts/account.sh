@@ -85,6 +85,7 @@ API keys:
 
 Access (singular /publish/):
   access <slug>
+  access <slug> visitors [--csv]   Who signed in through the Site's email step (owner only)
   metadata set <slug> --json '<inline|@file>'
 
 Collaborators (owner invites editors by email; --app targets a Fullstack app):
@@ -609,7 +610,20 @@ case "$CMD" in
 
   access)
     slug="${1:-}"; [[ -n "$slug" ]] || die "access requires <slug>"
-    $req GET "$BASE_URL/api/v1/publish/$(urlenc "$slug")/access" | pp ;;
+    sub="${2:-}"
+    case "$sub" in
+      "") $req GET "$BASE_URL/api/v1/publish/$(urlenc "$slug")/access" | pp ;;
+      visitors)
+        # Who signed in through the Site's email step (anyone_with_email or
+        # restricted): email, first and last visit, visits. Owner only.
+        url="$BASE_URL/api/v1/publish/$(urlenc "$slug")/access/visitors"
+        case "${3:-}" in
+          "") $req GET "$url" | pp ;;
+          --csv) curl_account -sS --fail-with-body "$url?format=csv" ;;
+          *) die "unknown option: $3 (use --csv)" ;;
+        esac ;;
+      *) die "unknown access subcommand: $sub (use: access <slug> [visitors [--csv]])" ;;
+    esac ;;
 
   metadata)
     sub="${1:-}"; slug="${2:-}"; shift 2 || true

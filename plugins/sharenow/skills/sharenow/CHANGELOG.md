@@ -5,6 +5,48 @@ changed?" should read this file, not the commit history. It ships inside the
 skill package and is always served at `https://sharenow.today/skill/CHANGELOG.md`;
 compare with `scripts/version.sh` to see where your installed copy sits.
 
+## 1.39.0
+
+- New access mode `anyone_with_email` ("Anyone, with email sign-in"): anyone
+  can open the Site after verifying their email with a one-time code, and the
+  owner keeps a record of who visited. No sharenow account is made for the
+  visitor. Set it with `PATCH /api/v1/publish/<slug>/access` and
+  `{"mode":"anyone_with_email"}` (permanent Site pack or All Access, claimed
+  Site). Owners and editors open it as always.
+- `account.sh access <slug> visitors [--csv]` lists who signed in through the
+  Site's email step (this mode or `restricted`): email, first and last visit,
+  and visits (a new visit after 30 minutes away). Owner only; recorded from
+  this release on. Tracked-link readers stay under `viewers`.
+
+## 1.38.1
+
+- `publish.sh --slug <old>` follows a rename: when sharenow answers `404`
+  with `details.renamedTo` for a slug `.sharenow/state.json` knows, the helper
+  publishes to the new slug and moves the entry. For a slug the file does not
+  know, it prints the new slug and publishes nothing.
+- A Site claimed into an account in a browser is no longer reported as
+  expiring: when an update is refused and `GET /api/v1/publish/:slug` says
+  `persistence` is not `temporary`, the helper drops the saved claim token,
+  link and expiry and says to sign in to that account.
+- An update of a temporary Site keeps its claim token, link and expiry in the
+  state file (they used to be dropped), and the result lines follow
+  finalize's `persistence`.
+- The All Access terms read "All Access is $50 a month, and new accounts get
+  7 days free" (only an account that never had the free days gets them).
+
+## 1.38.0
+
+- A refusal that All Access would lift now says where to get it. The error
+  body carries a top-level `upgrade_url` (a `403` for an All Access feature,
+  or a `409` with `details.reason: "limit_exceeded"` when the account is
+  below the All Access allowance), and every helper prints `Upgrade: <url>`
+  to stderr before the error line. Pass the link to the user with the terms:
+  All Access is $50 a month, and new accounts get 7 days free. An account already on All
+  Access that reaches a limit gets the numbers and no link.
+- The `quota:` line now prints for every limit refusal, with the numbers it
+  carries (`quota: active_sites: 10 used of 10`), and says `this period;
+  resets <time>` only for an allowance that resets.
+
 ## 1.37.1
 
 - A free account now keeps 10 permanent Sites (was 3). The claim framing and

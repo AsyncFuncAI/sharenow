@@ -13,7 +13,7 @@ description: >
 
 # sharenow
 
-**Skill version: 1.37.1**
+**Skill version: 1.39.0**
 
 What changed between versions is in `CHANGELOG.md` next to this file, always
 served at `https://sharenow.today/skill/CHANGELOG.md`. Answer "what's new"
@@ -129,6 +129,11 @@ To update a Site:
 ```
 
 The helper reuses the anonymous claim token from local state when appropriate.
+Local state can fall behind sharenow, so the helper checks with sharenow: a
+slug in local state that was renamed is followed to its new address, and a
+Site that was claimed into an account loses its saved claim token and no
+longer counts as expiring. Tell the user what the helper prints, not what an
+old `.sharenow/state.json` entry says.
 
 WebAssembly builds (game ports, emulators, Godot or Unity web exports,
 Emscripten, Rust, Pyodide) publish like any folder: point the helper at the
@@ -867,6 +872,28 @@ instead of a generated slug), run `./scripts/account.sh rename <slug>
 <new-slug>`; for a claimed Fullstack app, `./scripts/fullstack.sh rename
 <app-id> <new-slug>`. Both require All Access. The old address keeps
 redirecting to the new one, so previously shared links continue to work.
+
+When a helper is refused and prints an `Upgrade:` line (the error body's
+`upgrade_url`), the request needs All Access or is past the account's plan
+limit: give the user that link and the terms (All Access is $50 a month, and new
+accounts get 7 days free), and do not retry or work around the refusal.
+
+## Email sign-in: anyone can open it, the owner sees who
+
+When the user wants a Site anyone can open but wants to know who visited, set
+the access mode to `anyone_with_email` (`PATCH /api/v1/publish/<slug>/access`
+with `{"mode":"anyone_with_email"}`; permanent Site pack or All Access), then:
+
+```bash
+./scripts/account.sh access <slug> visitors         # who signed in: email, first and last visit, visits
+./scripts/account.sh access <slug> visitors --csv   # the same as a CSV file
+```
+
+Visitors enter their email on the Site, get a one-time code, and the Site
+opens; the page tells them the owner will see their email, and no sharenow
+account is made for them. The list also covers `restricted` Sites, is the
+owner's alone, and starts with sign-ins after this version shipped. To answer
+"who visited?" for a Site in either email mode, read `access <slug> visitors`.
 
 ## Tracked links: who read what the user sent
 
